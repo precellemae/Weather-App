@@ -1,11 +1,243 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Document</title>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>WeatherSense · ESP32</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Syne:wght@400;600;700;800&family=JetBrains+Mono:wght@300;400;500&display=swap" rel="stylesheet">
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+  <link rel="stylesheet" href="style.css">
 </head>
 <body>
-    
+
+  <div class="grain"></div>
+
+  <div class="layout">
+
+    <!-- ═══════════════ SIDEBAR ═══════════════ -->
+    <aside class="sidebar">
+
+      <div class="sidebar-top">
+        <div class="logo">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 14.76V3.5a2.5 2.5 0 0 0-5 0v11.26a4.5 4.5 0 1 0 5 0z"/></svg>
+        </div>
+        <span class="logo-text">WS</span>
+      </div>
+
+      <!-- Big temperature -->
+      <div class="sidebar-temp">
+        <div class="sbar-label">Temperature</div>
+        <div class="sbar-big">
+          <span id="sbTempVal" class="sbar-num shimmer">--</span>
+          <span class="sbar-unit">°C</span>
+        </div>
+        <div class="sbar-comfort" id="sbComfort">—</div>
+      </div>
+
+      <div class="sdivider"></div>
+
+      <!-- Secondary readings -->
+      <div class="sidebar-stats">
+        <div class="sstat">
+          <div class="sstat-icon hue-blue">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"/></svg>
+          </div>
+          <div class="sstat-body">
+            <div class="sstat-label">Humidity</div>
+            <div class="sstat-val"><span id="sbHumVal" class="shimmer">--</span><span class="sstat-unit">%</span></div>
+          </div>
+        </div>
+        <div class="sstat">
+          <div class="sstat-icon hue-amber">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
+          </div>
+          <div class="sstat-body">
+            <div class="sstat-label">Feels Like</div>
+            <div class="sstat-val"><span id="sbHeatVal" class="shimmer">--</span><span class="sstat-unit">°C</span></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="sdivider"></div>
+
+      <!-- Temperature range track -->
+      <div class="sidebar-range">
+        <div class="range-title">Today's Range</div>
+        <div class="range-row">
+          <div class="range-item">
+            <span class="range-dir low">↓ Low</span>
+            <span class="range-val" id="sbTempMin">--</span><span class="range-unit">°</span>
+          </div>
+          <div class="range-item">
+            <span class="range-dir high">↑ High</span>
+            <span class="range-val" id="sbTempMax">--</span><span class="range-unit">°</span>
+          </div>
+        </div>
+        <div class="track-wrap">
+          <div class="track-bg"></div>
+          <div class="track-fill" id="sbTempTrack"></div>
+          <div class="track-thumb" id="sbTempThumb"></div>
+        </div>
+      </div>
+
+      <div class="sdivider"></div>
+
+      <!-- Humidity ring gauge -->
+      <div class="sidebar-gauge">
+        <div class="range-title">Humidity</div>
+        <div class="gauge-ring-wrap">
+          <svg class="gauge-svg" viewBox="0 0 80 80">
+            <circle class="gauge-track" cx="40" cy="40" r="30"/>
+            <circle class="gauge-fill" id="gaugeFill" cx="40" cy="40" r="30"
+              stroke-dasharray="188.5" stroke-dashoffset="188.5"/>
+          </svg>
+          <div class="gauge-center">
+            <span id="sbHumPct" class="gauge-pct shimmer">--</span>
+            <span class="gauge-unit-sm">%</span>
+          </div>
+        </div>
+        <div class="gauge-sublabel" id="sbHumTag">—</div>
+      </div>
+
+      <!-- Connection status -->
+      <div class="sidebar-status">
+        <div class="conn-row">
+          <div class="conn-dot" id="connDot"></div>
+          <span class="conn-label" id="connLabel">Connecting…</span>
+        </div>
+        <div class="countdown-wrap">
+          <div class="countdown-bar-bg">
+            <div class="countdown-bar" id="countdownBar"></div>
+          </div>
+          <span class="countdown-txt" id="nextFetch">Next poll in —</span>
+        </div>
+      </div>
+
+    </aside>
+
+    <!-- ═══════════════ MAIN PANEL ═══════════════ -->
+    <main class="main-panel">
+
+      <!-- Top bar -->
+      <div class="topbar">
+        <div class="topbar-left">
+          <div class="topbar-title">WeatherSense</div>
+          <div class="topbar-sub">
+            <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
+            Local Station · ESP32 + DHT11
+          </div>
+        </div>
+        <div class="topbar-right">
+          <div class="cond-pill" id="condPill">
+            <span id="condPillIcon">🌡️</span>
+            <span id="condPillText">Waiting…</span>
+          </div>
+          <div class="date-block">
+            <div class="date-main" id="dateMain">—</div>
+            <div class="date-time" id="timeTick">—</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Alert strip -->
+      <div class="alert-strip" id="alertStrip">
+        <span id="alertStripIcon">⚠️</span>
+        <span id="alertStripText"></span>
+      </div>
+
+      <!-- Stat ribbon -->
+      <div class="ribbon">
+        <div class="ribbon-cell">
+          <span class="ribbon-label">Hum Min</span>
+          <span class="ribbon-val blue" id="rbHumMin">--<small>%</small></span>
+        </div>
+        <div class="ribbon-sep"></div>
+        <div class="ribbon-cell">
+          <span class="ribbon-label">Hum Max</span>
+          <span class="ribbon-val red" id="rbHumMax">--<small>%</small></span>
+        </div>
+        <div class="ribbon-sep"></div>
+        <div class="ribbon-cell">
+          <span class="ribbon-label">Heat Index</span>
+          <span class="ribbon-val amber" id="rbHeatVal">--<small>°C</small></span>
+        </div>
+        <div class="ribbon-sep"></div>
+        <div class="ribbon-cell">
+          <span class="ribbon-label">HI vs Actual</span>
+          <span class="ribbon-val white" id="rbHeatDiff">—</span>
+        </div>
+        <div class="ribbon-sep"></div>
+        <div class="ribbon-cell">
+          <span class="ribbon-label">Last Sync</span>
+          <span class="ribbon-val white" id="rbLastSync">—</span>
+        </div>
+      </div>
+
+      <!-- Charts -->
+      <div class="charts-area">
+
+        <div class="chart-block">
+          <div class="chart-head">
+            <div class="chart-title">
+              <span class="ch-dot live-dot"></span>
+              Live Feed
+              <span class="ch-badge">20 pts</span>
+            </div>
+            <div class="tog-group" id="liveToggle">
+              <button class="tog active" data-chart="live" data-show="both">Both</button>
+              <button class="tog" data-chart="live" data-show="temp">Temp</button>
+              <button class="tog" data-chart="live" data-show="hum">Hum</button>
+            </div>
+          </div>
+          <div class="chart-canvas-wrap">
+            <canvas id="liveChart"></canvas>
+          </div>
+          <div class="chart-legs">
+            <span class="leg"><span class="leg-ln solid-ln"></span>Temp °C</span>
+            <span class="leg"><span class="leg-ln dash-ln"></span>Humidity %</span>
+          </div>
+        </div>
+
+        <div class="chart-block">
+          <div class="chart-head">
+            <div class="chart-title">
+              <span class="ch-dot hist-dot"></span>
+              History
+              <span class="ch-badge">100 pts</span>
+            </div>
+            <div class="chart-head-right">
+              <div class="tog-group" id="histToggle">
+                <button class="tog active" data-chart="hist" data-show="both">Both</button>
+                <button class="tog" data-chart="hist" data-show="temp">Temp</button>
+                <button class="tog" data-chart="hist" data-show="hum">Hum</button>
+              </div>
+              <button class="dl-btn" id="exportBtn">
+                <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                Export
+              </button>
+            </div>
+          </div>
+          <div class="chart-canvas-wrap">
+            <canvas id="histChart"></canvas>
+          </div>
+          <div class="chart-legs">
+            <span class="leg"><span class="leg-ln solid-ln"></span>Temp °C</span>
+            <span class="leg"><span class="leg-ln dash-ln"></span>Humidity %</span>
+          </div>
+        </div>
+
+      </div>
+
+      <footer class="main-footer">
+        <span>WeatherSense · Firebase RTDB · Polls every 15s</span>
+        <span id="footerPoll">—</span>
+      </footer>
+
+    </main>
+
+  </div>
+
+  <script type="module" src="function.js"></script>
 </body>
 </html>

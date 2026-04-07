@@ -1,6 +1,20 @@
 /* ═══════════════════════════════════════════
    Weather Update · function.js
+   Firebase RTDB — real sensor data only
+   Poll interval: 15 seconds
 ═══════════════════════════════════════════ */
+
+/* ── FIREBASE CONFIG — fill in your credentials ── */
+const FIREBASE_API_KEY   = "YOUR_API_KEY";
+const FIREBASE_DB_URL    = "YOUR_DATABASE_URL";   // e.g. https://your-project-default-rtdb.firebaseio.com
+const FIREBASE_DB_PATH   = "weather";             // path in RTDB where ESP32 writes
+
+/* ── POLL INTERVAL ── */
+const POLL_INTERVAL = 15;   // seconds
+
+/* ════════════════════════════════════════════════
+   Nothing below here needs editing for basic use
+════════════════════════════════════════════════ */
 
 /* ── HELPERS ── */
 function pad(n){ return String(n).padStart(2,'0'); }
@@ -16,20 +30,23 @@ function tickClock(){
   document.getElementById('timeTick').textContent =
     pad(now.getHours())+':'+pad(now.getMinutes())+':'+pad(now.getSeconds());
 }
-tickClock(); setInterval(tickClock, 1000);
+tickClock();
+setInterval(tickClock, 1000);
 
 /* ── STATE ── */
-const POLL_INTERVAL = 15;
-let countdown = POLL_INTERVAL;
-let tempHistory = [], humHistory = [], labels = [];
-let humMin = Infinity, humMax = -Infinity;
+let countdown    = POLL_INTERVAL;
+let tempHistory  = [], humHistory = [], labels = [];
+let humMin       = Infinity, humMax = -Infinity;
+let lastTempMin  = null, lastTempMax = null;
 
-/* ── HEAT INDEX (Rothfusz) ── */
+/* ── HEAT INDEX (Rothfusz, °F input → °F output) ── */
 function heatIndex(T, RH){
-  const c = [0,-42.379,2.04901523,10.14333127,-0.22475541,-6.83783e-3,-5.481717e-2,1.22874e-3,8.5282e-4,-1.99e-6];
-  return +(c[1]+c[2]*T+c[3]*RH+c[4]*T*RH+c[5]*T*T+c[6]*RH*RH+c[7]*T*T*RH+c[8]*T*RH*RH+c[9]*T*T*RH*RH).toFixed(1);
+  const c = [0,-42.379,2.04901523,10.14333127,-0.22475541,
+             -6.83783e-3,-5.481717e-2,1.22874e-3,8.5282e-4,-1.99e-6];
+  return +(c[1]+c[2]*T+c[3]*RH+c[4]*T*RH+c[5]*T*T+c[6]*RH*RH
+           +c[7]*T*T*RH+c[8]*T*RH*RH+c[9]*T*T*RH*RH).toFixed(1);
 }
-function celsiusToF(c){ return c*9/5+32; }
+function celsiusToF(c){ return c * 9/5 + 32; }
 
 function comfortLabel(t){
   if(t > 35) return 'Dangerously Hot';
@@ -147,7 +164,9 @@ document.getElementById('histToggle').addEventListener('click', handleToggle);
 document.getElementById('exportBtn').addEventListener('click', () => {
   const rows = [['Time','Temp (°C)','Humidity (%)']];
   histChart.data.labels.forEach((lbl, i) => {
-    rows.push([lbl, histChart.data.datasets[0].data[i], histChart.data.datasets[1].data[i]]);
+    rows.push([lbl,
+      histChart.data.datasets[0].data[i],
+      histChart.data.datasets[1].data[i]]);
   });
   const csv = rows.map(r => r.join(',')).join('\n');
   const a   = document.createElement('a');
@@ -156,18 +175,18 @@ document.getElementById('exportBtn').addEventListener('click', () => {
   a.click();
 });
 
-/* ── SIMULATED DATA (replace with Firebase) ── */
-function fakeRead(){
-  return {
-    temp: +(24 + Math.random() * 8).toFixed(1),
-    hum:  +(55 + Math.random() * 30).toFixed(1)
-  };
-}
-
 /* ── UPDATE UI ── */
 function updateUI(data){
-  const { temp, hum } = data;
-  const hi = heatIndex(celsiusToF(temp), hum);
+  const temp = parseFloat(data.temperature);
+  const hum  = parseFloat(data.humidity);
+
+  // Guard: reject invalid readings from the sensor
+  if(isNaN(temp) || isNaN(hum)){
+    setConnected(false, 'Bad sensor data');
+    return;
+  }
+
+  const hi  = heatIndex(celsiusToF(temp), hum);
   const hiC = +((hi - 32) * 5/9).toFixed(1);
   const now = new Date();
   const timeStr = pad(now.getHours())+':'+pad(now.getMinutes())+':'+pad(now.getSeconds());
@@ -183,14 +202,15 @@ function updateUI(data){
   removeShimmer('sbHeatVal');
   document.getElementById('sbHeatVal').textContent = hiC.toFixed(1);
 
-  /* Gauge */
+  /* Humidity ring gauge */
   const circumference = 188.5;
-  document.getElementById('gaugeFill').style.strokeDashoffset = circumference * (1 - hum / 100);
+  document.getElementById('gaugeFill').style.strokeDashoffset =
+    circumference * (1 - hum / 100);
   removeShimmer('sbHumPct');
   document.getElementById('sbHumPct').textContent = hum.toFixed(0);
   document.getElementById('sbHumTag').textContent = humTag(hum);
 
-  /* Range track */
+  /* Range track (computed from session history) */
   if(tempHistory.length > 0){
     const lo  = Math.min(...tempHistory);
     const hi2 = Math.max(...tempHistory);
@@ -209,38 +229,44 @@ function updateUI(data){
   /* Ribbon */
   if(hum < humMin) humMin = hum;
   if(hum > humMax) humMax = hum;
-  document.getElementById('rbHumMin').innerHTML  = humMin.toFixed(0) + '<small>%</small>';
-  document.getElementById('rbHumMax').innerHTML  = humMax.toFixed(0) + '<small>%</small>';
-  document.getElementById('rbHeatVal').innerHTML = hiC.toFixed(1) + '<small>°C</small>';
+  document.getElementById('rbHumMin').innerHTML  = humMin.toFixed(0)  + '<small>%</small>';
+  document.getElementById('rbHumMax').innerHTML  = humMax.toFixed(0)  + '<small>%</small>';
+  document.getElementById('rbHeatVal').innerHTML = hiC.toFixed(1)     + '<small>°C</small>';
   const diff = (hiC - temp).toFixed(1);
   document.getElementById('rbHeatDiff').textContent = (diff >= 0 ? '+' : '') + diff + '°';
   document.getElementById('rbLastSync').textContent = timeStr;
 
-  /* Alert */
+  /* Alert strip */
   const strip = document.getElementById('alertStrip');
   if(temp > 35){
     strip.classList.add('show','danger');
     document.getElementById('alertStripIcon').textContent = '🔥';
-    document.getElementById('alertStripText').textContent = 'Extreme heat detected — temperature exceeds 35 °C.';
+    document.getElementById('alertStripText').textContent =
+      'Extreme heat detected — temperature exceeds 35 °C.';
   } else if(hum > 85){
     strip.classList.add('show');
     strip.classList.remove('danger');
     document.getElementById('alertStripIcon').textContent = '💧';
-    document.getElementById('alertStripText').textContent = 'Very high humidity — poor ventilation conditions.';
+    document.getElementById('alertStripText').textContent =
+      'Very high humidity — poor ventilation conditions.';
   } else {
     strip.classList.remove('show','danger');
   }
 
-  /* Charts */
+  /* Append to history buffers */
   const MAX_LIVE = 20, MAX_HIST = 100;
-  tempHistory.push(temp); humHistory.push(hum); labels.push(timeStr);
+  tempHistory.push(temp);
+  humHistory.push(hum);
+  labels.push(timeStr);
   if(tempHistory.length > MAX_HIST){ tempHistory.shift(); humHistory.shift(); labels.shift(); }
 
+  /* Live chart — last 20 points */
   liveChart.data.labels           = labels.slice(-MAX_LIVE);
   liveChart.data.datasets[0].data = tempHistory.slice(-MAX_LIVE);
   liveChart.data.datasets[1].data = humHistory.slice(-MAX_LIVE);
   liveChart.update();
 
+  /* History chart — all 100 points */
   histChart.data.labels           = labels;
   histChart.data.datasets[0].data = tempHistory;
   histChart.data.datasets[1].data = humHistory;
@@ -250,36 +276,47 @@ function updateUI(data){
 }
 
 /* ── CONNECTION STATUS ── */
-function setConnected(ok){
-  document.getElementById('connDot').className   = 'conn-dot' + (ok ? ' live' : ' error');
-  document.getElementById('connLabel').textContent = ok ? 'Live · ESP32' : 'Connection error';
+function setConnected(ok, msg){
+  document.getElementById('connDot').className    = 'conn-dot' + (ok ? ' live' : ' error');
+  document.getElementById('connLabel').textContent =
+    ok ? 'Live · ESP32' : (msg || 'Connection error');
+}
+
+/* ── FIREBASE REST FETCH ── */
+async function fetchFromFirebase(){
+  // Uses the Firebase REST API — no SDK required in the browser
+  const url = `${FIREBASE_DB_URL}/${FIREBASE_DB_PATH}.json?auth=${FIREBASE_API_KEY}`;
+  const res  = await fetch(url);
+  if(!res.ok) throw new Error(`HTTP ${res.status}`);
+  const data = await res.json();
+  if(!data)   throw new Error('No data at path');
+  return data;   // expects { temperature: X, humidity: Y }
 }
 
 /* ── POLL ── */
-function poll(){
+async function poll(){
   try {
-    /* ┌─────────────────────────────────────────────────┐
-       │  Replace fakeRead() with your Firebase call:    │
-       │  const snap = await get(ref(db, 'sensor'));     │
-       │  return snap.val();                             │
-       └─────────────────────────────────────────────────┘ */
-    const data = fakeRead();
+    const data = await fetchFromFirebase();
     updateUI(data);
     setConnected(true);
   } catch(e) {
-    setConnected(false);
-    console.error(e);
+    setConnected(false, 'No sensor data');
+    console.error('Firebase fetch error:', e);
   }
 }
 
 /* ── COUNTDOWN BAR ── */
 function tickCountdown(){
   countdown--;
-  if(countdown <= 0){ countdown = POLL_INTERVAL; poll(); }
+  if(countdown <= 0){
+    countdown = POLL_INTERVAL;
+    poll();
+  }
   const pct = (countdown / POLL_INTERVAL) * 100;
   document.getElementById('countdownBar').style.width = pct + '%';
   document.getElementById('nextFetch').textContent    = 'Next poll in ' + countdown + 's';
 }
 
+/* ── BOOT ── */
 poll();
 setInterval(tickCountdown, 1000);
